@@ -54,6 +54,248 @@ if ( ! function_exists( 'ringo_log' ) ) {
 		array_unshift( $logs, $entry );         // newest first
 		$logs = array_slice( $logs, 0, 200 );   // cap at 200 entries
 		update_option( $option_key, $logs, false );
+
+		// A seller-facing rejection or failure also goes to the long-lived
+		// failure log and emails the site admin, so no seller is ever turned
+		// away without anyone knowing.
+		if ( 'boat' === $type && function_exists( 'ringo_is_submit_failure_message' ) && ringo_is_submit_failure_message( $message ) ) {
+			ringo_record_submit_failure( $message, $data );
+		}
+	}
+}
+
+if ( ! function_exists( 'ringo_is_submit_failure_message' ) ) {
+	/**
+	 * Whether a boat log line means a seller's add/edit submission was turned
+	 * away, failed, or was flagged.
+	 *
+	 * @param string $message Log label.
+	 * @return bool
+	 */
+	function ringo_is_submit_failure_message( $message ) {
+		return (bool) preg_match( '/^Native (boat )?(submit|edit)\b.*\b(rejected|flagged|failed|could not|threw)/i', (string) $message );
+	}
+}
+
+if ( ! function_exists( 'ringo_submit_failure_plain_english' ) ) {
+	/**
+	 * Translate a raw submission-failure log message into a short, plain
+	 * explanation a non-technical reader (Mo, Josh) can understand, plus
+	 * whether it looks like something the team needs to act on versus a
+	 * normal seller-side hiccup that resolves on its own.
+	 *
+	 * @param string     $message Raw log label (see ringo_is_submit_failure_message()).
+	 * @param mixed|null $data    Context passed to ringo_log().
+	 * @return array{text: string, action_needed: bool}
+	 */
+	function ringo_submit_failure_plain_english( $message, $data ) {
+		$d = is_array( $data ) ? $data : [];
+
+		if ( false !== stripos( $message, 'previous background upload still in progress' ) ) {
+			return [
+				'text'          => 'They tried to save their listing again while their photos were still uploading in the background. This almost always clears itself within a minute or two once the upload finishes.',
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'already processing (duplicate submit)' ) ) {
+			return [
+				'text'          => 'They clicked submit more than once in a row. We ignored the repeat click so the listing was not created or saved twice.',
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'nonce check failed' ) ) {
+			return [
+				'text'          => 'Their session had expired, usually because the page was left open too long before they clicked submit. They just need to refresh the page and try again.',
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'not logged in' ) ) {
+			return [
+				'text'          => 'Someone tried to submit the form without being signed in. This is usually just a visitor browsing the form, not a real seller being blocked.',
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'gallery count exceeds package limit' ) ) {
+			$max  = isset( $d['max'] ) ? (int) $d['max'] : null;
+			$have = isset( $d['requested'] ) ? (int) $d['requested'] : ( isset( $d['kept'] ) ? (int) $d['kept'] : null );
+			$text = 'They tried to add more photos than their plan allows.';
+			if ( null !== $max && null !== $have ) {
+				$text .= " Their plan allows {$max} gallery photos; they had {$have}.";
+			}
+			return [
+				'text'          => $text,
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'no cover photo selected' ) || false !== stripos( $message, 'no featured image' ) ) {
+			return [
+				'text'          => 'They did not pick a main (cover) photo for the listing.',
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'no gallery images selected' ) || false !== stripos( $message, 'no gallery images left' ) ) {
+			return [
+				'text'          => 'They did not add any additional (gallery) photos.',
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'required field missing' ) ) {
+			$field = isset( $d['field'] ) ? $d['field'] : 'a required field';
+			return [
+				'text'          => "They left \"{$field}\" blank on the form.",
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'required boat selection missing' ) ) {
+			return [
+				'text'          => 'They did not choose a required option on the form (like make or model).',
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'invalid email' ) ) {
+			return [
+				'text'          => 'The email address they entered is not a valid email.',
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'invalid phone format' ) ) {
+			return [
+				'text'          => 'The phone number they entered does not look like a valid phone number.',
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'terms not agreed' ) ) {
+			return [
+				'text'          => 'They did not check the "I agree to the terms" box.',
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'missing price' ) ) {
+			return [
+				'text'          => 'They did not enter an asking price.',
+				'action_needed' => false,
+			];
+		}
+		if ( false !== stripos( $message, 'boat listing not found' ) ) {
+			return [
+				'text'          => 'They tried to edit a listing that no longer exists, or the link they used was broken.',
+				'action_needed' => true,
+			];
+		}
+		if ( false !== stripos( $message, 'user cannot access this listing' ) || false !== stripos( $message, 'image upload not allowed for this listing' ) ) {
+			return [
+				'text'          => 'They tried to edit or upload to a listing that is not theirs. Could be an account mix-up, or someone poking at a link that is not theirs.',
+				'action_needed' => true,
+			];
+		}
+		if ( false !== stripos( $message, 'invalid package' ) ) {
+			return [
+				'text'          => 'The plan they had selected is not a valid option. Worth checking if this keeps happening, it may point to a stale page.',
+				'action_needed' => true,
+			];
+		}
+
+		// Everything else left (wp_insert_post / wp_update_post failures,
+		// taxonomy or category assignment failures, cover/gallery upload
+		// failures, thrown exceptions) is a genuine server-side error, not
+		// something the seller did wrong.
+		return [
+			'text'          => 'This looks like a real technical error on our side, not something the seller did wrong.',
+			'action_needed' => true,
+		];
+	}
+}
+
+if ( ! function_exists( 'ringo_record_submit_failure' ) ) {
+	/**
+	 * Keep a submission failure in its own option (up to 5000 entries or 365
+	 * days, much longer than the 200-entry Boat Logs) and email the site admin.
+	 * Emails are throttled to one per user and reason every 30 minutes so a
+	 * seller retrying or a bot does not flood the inbox; every attempt is
+	 * still stored.
+	 *
+	 * @param string     $message Log label.
+	 * @param mixed|null $data    Context.
+	 */
+	function ringo_record_submit_failure( $message, $data = null ) {
+		static $busy = false;
+		if ( $busy ) {
+			return;
+		}
+		$busy = true;
+
+		$user_id = get_current_user_id();
+		$entry   = [
+			'time'    => current_time( 'mysql' ),
+			'ts'      => time(),
+			'message' => (string) $message,
+			'data'    => $data,
+			'user_id' => $user_id,
+			'ip'      => isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '',
+			'agent'   => isset( $_SERVER['HTTP_USER_AGENT'] ) ? substr( sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ), 0, 200 ) : '',
+		];
+
+		$logs = get_option( 'ringo_submit_failures', [] );
+		if ( ! is_array( $logs ) ) {
+			$logs = [];
+		}
+		array_unshift( $logs, $entry );
+		$cutoff = time() - 365 * DAY_IN_SECONDS;
+		$logs   = array_values(
+			array_filter(
+				$logs,
+				function ( $row ) use ( $cutoff ) {
+					return empty( $row['ts'] ) || (int) $row['ts'] >= $cutoff;
+				}
+			)
+		);
+		$logs = array_slice( $logs, 0, 5000 );
+		update_option( 'ringo_submit_failures', $logs, false );
+
+		$throttle = 'ringo_sf_mail_' . md5( $user_id . '|' . $message );
+		$to       = sanitize_email( (string) get_option( 'admin_email' ) );
+		if ( $to && ! get_transient( $throttle ) ) {
+			set_transient( $throttle, 1, 30 * MINUTE_IN_SECONDS );
+			$user         = $user_id ? get_userdata( $user_id ) : null;
+			$who_friendly = $user ? sprintf( '%s (%s)', $user->display_name, $user->user_email ) : 'Not signed in';
+			$who_tech     = $user ? sprintf( '%s (user %d, %s)', $user->display_name, $user_id, $user->user_email ) : 'not signed in';
+			$explanation  = ringo_submit_failure_plain_english( $message, $data );
+
+			$listing_line = '';
+			$post_id      = ( is_array( $data ) && ! empty( $data['post_id'] ) ) ? (int) $data['post_id'] : 0;
+			if ( $post_id ) {
+				$title        = get_the_title( $post_id );
+				$listing_line = 'Listing: ' . ( $title ? $title : '(untitled, post ' . $post_id . ')' ) . "\n"
+					. 'Edit it here: ' . admin_url( 'post.php?post=' . $post_id . '&action=edit' ) . "\n";
+			}
+
+			$subject = $explanation['action_needed']
+				? '[BassBoat4Sale] A seller had trouble listing their boat (needs a look)'
+				: '[BassBoat4Sale] A seller had a hiccup listing their boat';
+
+			$body  = "Heads up, a seller ran into a problem while adding or editing a boat listing.\n\n";
+			$body .= 'What happened: ' . $explanation['text'] . "\n\n";
+			$body .= 'Seller: ' . $who_friendly . "\n";
+			$body .= $listing_line;
+			$body .= 'When: ' . $entry['time'] . "\n\n";
+			$body .= $explanation['action_needed']
+				? "This one looks like it needs a developer to check it out.\n\n"
+				: "No action needed, this is expected behavior and it usually sorts itself out.\n\n";
+			$body .= "-----\n";
+			$body .= "Technical details (for the dev team):\n";
+			$body .= 'Message: ' . $message . "\n";
+			$body .= 'Who: ' . $who_tech . "\n";
+			$body .= 'IP: ' . $entry['ip'] . "\n";
+			$body .= 'Details: ' . ( null === $data ? '-' : wp_json_encode( $data ) ) . "\n\n"
+				. "Every attempt is kept in the ringo_submit_failures option (wp option get ringo_submit_failures).\n"
+				. "Further emails for this same user and reason are paused for 30 minutes.\n";
+			$sent = wp_mail( $to, $subject, $body );
+			if ( function_exists( 'ringo_log_email' ) ) {
+				ringo_log_email( $sent ? 'Submission failure alert sent to admin' : 'Submission failure alert FAILED to send', [ 'reason' => $message, 'user_id' => $user_id ] );
+			}
+		}
+
+		$busy = false;
 	}
 }
 

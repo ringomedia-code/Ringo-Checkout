@@ -4,7 +4,7 @@ A WordPress plugin for [BassBoat4Sale.com](https://bassboat4sale.com) that handl
 
 | | |
 |---|---|
-| **Version** | 9.7.4 |
+| **Version** | 9.7.5 |
 | **Requires PHP** | 7.4 or newer |
 | **Text domain** | `ringo-checkout` |
 | **Author** | [Ringo Media](https://ringomedia.com/) |
@@ -227,6 +227,12 @@ vendor/                            Stripe SDK and Plugin Update Checker (bundled
 ## Changelog
 
 Versions follow the `Version:` line in the plugin header. Each version from 9.4.0 is a tag in this repository.
+
+### 9.7.5 (2026-12-18)
+
+- **Customer-facing emails now reply to the site's own admin email, not a developer's personal inbox.** Several templates (publish confirmation, abandoned/payment-pending, payment-failed, unpaid-listing reminder, draft-failure notification, add-on order confirmation, coupon email) sent or fell back to `ammar@ringomedia.com` as the Reply-To (or had no Reply-To at all, so clients fell back to the `From` address, same problem). `ringo_send_mail()` now adds a `Reply-To: ` admin-email fallback automatically whenever a caller doesn't supply one, and every call site that hardcoded the personal address was updated to rely on that fallback instead.
+- **Honeypot field no longer silently rejects real sellers.** Renamed the hidden anti-bot field (`company_website` → `ringo_hp_x`) since browser/password-manager autofill kept filling the old name for genuine, signed-in sellers with no way to tell a false positive from a bot. A filled honeypot now flags the submission (post meta + log) instead of blocking it outright.
+- **New submission-failure admin alert system.** Seller-facing submit/edit rejections and failures are now recorded separately (`ringo_submit_failures`, up to 5000 entries / 365 days) and emailed to the admin with a plain-English explanation and an "action needed" flag, throttled to one email per user+reason per 30 minutes, so real problems are no longer buried in routine boat-activity logging.
 
 ### 9.7.4 (2026-11-11)
 
