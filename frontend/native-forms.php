@@ -608,7 +608,7 @@ function ringo_native_submission_shortcode() {
 			<input type="hidden" name="addon_ids" value="<?php echo esc_attr( implode( ',', $preselected_addons['ids'] ) ); ?>">
 			<input type="hidden" name="addons_reviewed" value="<?php echo $has_addons ? '0' : '1'; ?>">
 			<input type="hidden" name="user_id" value="<?php echo esc_attr( $user->ID ); ?>">
-			<div class="ringo-native-honeypot" aria-hidden="true"><label>Website<input type="text" name="company_website" value="" tabindex="-1" autocomplete="off"></label></div>
+			<div class="ringo-native-honeypot" aria-hidden="true"><input type="text" name="ringo_hp_x" value="" tabindex="-1" autocomplete="off" aria-hidden="true" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></div>
 
 			<div class="ringo-native-form-body" data-ringo-form-body>
 			<div class="ringo-native-section">
@@ -994,7 +994,7 @@ function ringo_native_edit_shortcode() {
 			<input type="hidden" name="addon_ids" value="<?php echo esc_attr( implode( ',', $saved_addon_ids ) ); ?>">
 			<input type="hidden" name="user_email" value="<?php echo esc_attr( $email ); ?>">
 			<input type="hidden" name="payment_required" value="<?php echo $paid ? '0' : '1'; ?>">
-			<div class="ringo-native-honeypot" aria-hidden="true"><label>Website<input type="text" name="company_website" value="" tabindex="-1" autocomplete="off"></label></div>
+			<div class="ringo-native-honeypot" aria-hidden="true"><input type="text" name="ringo_hp_x" value="" tabindex="-1" autocomplete="off" aria-hidden="true" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"></div>
 
 			<?php if ( current_user_can( 'administrator' ) ) : ?>
 				<div class="ringo-native-section ringo-native-admin-section">
@@ -1564,6 +1564,22 @@ function ringo_native_cleanup_failed_submission( $post_id, $attachment_ids = [] 
 }
 
 /**
+ * Value of the hidden honeypot field, if a browser or bot filled it. Reads the
+ * current name and the old `company_website` name (pages cached before the
+ * rename still post it). Trimmed and cut to 100 characters for the log.
+ *
+ * @return string Empty when not filled.
+ */
+function ringo_native_honeypot_value() {
+	foreach ( [ 'ringo_hp_x', 'company_website' ] as $field ) {
+		if ( isset( $_POST[ $field ] ) && '' !== trim( (string) wp_unslash( $_POST[ $field ] ) ) ) {
+			return substr( sanitize_text_field( wp_unslash( $_POST[ $field ] ) ), 0, 100 );
+		}
+	}
+	return '';
+}
+
+/**
  * AJAX: create the Draft boat from the native form.
  *
  * @return void
@@ -1579,14 +1595,13 @@ function ringo_ajax_native_submit_boat() {
 		wp_send_json_error( [ 'message' => 'Security check failed. Refresh the page and try again.' ], 403 );
 	}
 
-	if ( ! empty( $_POST['company_website'] ) ) {
-		// Most likely a spam bot, but a browser can also autofill this hidden
-		// field for a real seller if it resembles a normal "website" field -
-		// this used to be a true silent "ghost listing": no post was ever
-		// created and nothing was logged anywhere, so a real false positive
-		// here was indistinguishable from the seller simply never trying.
-		ringo_log( 'Native submit rejected: honeypot field was filled', [ 'user_id' => get_current_user_id(), 'email' => isset( $_POST['email'] ) ? sanitize_email( wp_unslash( $_POST['email'] ) ) : '' ] );
-		wp_send_json_error( [ 'message' => 'Submission could not be processed.' ], 400 );
+	// Honeypot: never blocks. The seller is already signed in and passed the
+	// nonce, and browser autofill filled the old "Website" field for real
+	// sellers (user 12185 was turned away 4 times on 2026-11-14). A filled
+	// field now only flags the listing for review and emails the admin.
+	$honeypot_hit = ringo_native_honeypot_value();
+	if ( '' !== $honeypot_hit ) {
+		ringo_log( 'Native submit flagged: honeypot field was filled, submission accepted', [ 'user_id' => get_current_user_id(), 'email' => isset( $_POST['email'] ) ? sanitize_email( wp_unslash( $_POST['email'] ) ) : '', 'value' => $honeypot_hit ] );
 	}
 
 	$user_id = get_current_user_id();
@@ -1716,7 +1731,12 @@ function ringo_ajax_native_submit_boat() {
 
 	if ( is_wp_error( $post_id ) ) {
 		delete_transient( $lock );
+		ringo_log( 'Native submit failed: wp_insert_post could not create the listing', [ 'user_id' => $user_id, 'email' => $email, 'error' => $post_id->get_error_message() ] );
 		wp_send_json_error( [ 'message' => 'The boat listing could not be created.' ], 500 );
+	}
+
+	if ( '' !== $honeypot_hit ) {
+		update_post_meta( $post_id, '_ringo_honeypot_flag', current_time( 'mysql' ) );
 	}
 
 	// Preserve the post-ID fields previously supplied by JetFormBuilder. The
@@ -1956,6 +1976,7 @@ function ringo_ajax_native_finalize_boat_assets() {
 	}
 
 	if ( ! isset( $_POST['nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['nonce'] ) ), 'ringo_native_form_nonce' ) ) {
+		ringo_log( 'Native submit rejected: image upload nonce check failed', [ 'user_id' => get_current_user_id(), 'post_id' => isset( $_POST['boat_post_id'] ) ? absint( $_POST['boat_post_id'] ) : 0 ] );
 		wp_send_json_error( [ 'message' => 'Security check failed. Refresh the page and try again.' ], 403 );
 	}
 
@@ -1965,6 +1986,7 @@ function ringo_ajax_native_finalize_boat_assets() {
 		wp_send_json_error( [ 'message' => 'Boat listing not found.' ], 404 );
 	}
 	if ( ! ringo_native_user_can_access_boat( $post_id ) ) {
+		ringo_log( 'Native submit rejected: image upload not allowed for this listing', [ 'user_id' => get_current_user_id(), 'post_id' => $post_id ] );
 		wp_send_json_error( [ 'message' => 'You do not have permission to upload images for this listing.' ], 403 );
 	}
 
@@ -2134,6 +2156,7 @@ function ringo_ajax_native_finalize_edit_assets() {
 	}
 
 	if ( ! isset( $_POST['nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['nonce'] ) ), 'ringo_native_form_nonce' ) ) {
+		ringo_log( 'Native edit rejected: image upload nonce check failed', [ 'user_id' => get_current_user_id(), 'post_id' => isset( $_POST['boat_post_id'] ) ? absint( $_POST['boat_post_id'] ) : 0 ] );
 		wp_send_json_error( [ 'message' => 'Security check failed. Refresh the page and try again.' ], 403 );
 	}
 
@@ -2143,6 +2166,7 @@ function ringo_ajax_native_finalize_edit_assets() {
 		wp_send_json_error( [ 'message' => 'Boat listing not found.' ], 404 );
 	}
 	if ( ! ringo_native_user_can_access_boat( $post_id ) ) {
+		ringo_log( 'Native edit rejected: image upload not allowed for this listing', [ 'user_id' => get_current_user_id(), 'post_id' => $post_id ] );
 		wp_send_json_error( [ 'message' => 'You do not have permission to upload images for this listing.' ], 403 );
 	}
 
@@ -2349,9 +2373,10 @@ function ringo_ajax_native_update_boat() {
 		wp_send_json_error( [ 'message' => 'Security check failed. Refresh the page and try again.' ], 403 );
 	}
 
-	if ( ! empty( $_POST['company_website'] ) ) {
-		ringo_log( 'Native edit rejected: honeypot field was filled', [ 'user_id' => get_current_user_id(), 'post_id' => isset( $_POST['_post_id'] ) ? absint( $_POST['_post_id'] ) : 0 ] );
-		wp_send_json_error( [ 'message' => 'The update could not be processed.' ], 400 );
+	// Honeypot: never blocks a signed-in seller (see the submit handler).
+	$honeypot_hit = ringo_native_honeypot_value();
+	if ( '' !== $honeypot_hit ) {
+		ringo_log( 'Native edit flagged: honeypot field was filled, update accepted', [ 'user_id' => get_current_user_id(), 'post_id' => isset( $_POST['_post_id'] ) ? absint( $_POST['_post_id'] ) : 0, 'value' => $honeypot_hit ] );
 	}
 
 	$post_id = isset( $_POST['_post_id'] ) ? absint( $_POST['_post_id'] ) : 0;

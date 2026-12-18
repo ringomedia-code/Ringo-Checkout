@@ -199,7 +199,10 @@ function ringo_send_addon_order_emails( $order_id ) {
 		. '<p>Your selected services have been added to <strong>' . esc_html( $boat ? $boat->post_title : 'your boat listing' ) . '</strong>.</p>'
 		. '<p><strong>Add-ons:</strong> ' . esc_html( $names ? implode( ', ', $names ) : 'None' ) . '<br><strong>Total:</strong> $' . esc_html( number_format( $amount, 2 ) ) . '</p>'
 		. '<p>You can edit the listing from your account. Form add-ons are now reflected in the photo and video fields.</p></div>';
-	$headers = [ 'Content-Type: text/html; charset=UTF-8' ];
+	$headers = [
+		'Content-Type: text/html; charset=UTF-8',
+		'Reply-To: ' . sanitize_email( (string) get_option( 'admin_email' ) ),
+	];
 
 	if ( $email && is_email( $email ) ) {
 		wp_mail( $email, $subject, $body, $headers );

@@ -304,7 +304,7 @@ function ringo_send_draft_failure_notification_email( $post_id, $condition, $mes
 			$to,
 			$subject,
 			$html,
-			[ 'Reply-To: ammar@ringomedia.com' ],
+			[],
 			$post_id
 		);
 

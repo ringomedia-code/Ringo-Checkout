@@ -230,6 +230,8 @@ function ringo_send_admin_listing_email( $post_id, $package_name, $package_price
 	];
 	if ( $reply_to ) {
 		$headers[] = 'Reply-To: ' . $reply_to;
+	} else {
+		$headers[] = 'Reply-To: ' . sanitize_email( (string) get_option( 'admin_email' ) );
 	}
 
 	$sent = wp_mail( $to, $subject, $html, $headers );
@@ -375,6 +377,8 @@ function ringo_send_admin_edit_email( $post_id ) {
 	];
 	if ( $reply_to && is_email( $reply_to ) ) {
 		$headers[] = 'Reply-To: ' . $reply_to;
+	} else {
+		$headers[] = 'Reply-To: ' . sanitize_email( (string) get_option( 'admin_email' ) );
 	}
 
 	$sent = wp_mail( $to, $subject, $body, $headers );

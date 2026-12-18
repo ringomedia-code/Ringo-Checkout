@@ -44,9 +44,17 @@ function ringo_capture_mail_error( $wp_error ) {
  * @return bool
  */
 function ringo_send_mail( $label, $to, $subject, $html, $extra_headers = [], $post_id = 0 ) {
+	$has_reply_to = (bool) array_filter(
+		$extra_headers,
+		function ( $header ) {
+			return 0 === stripos( (string) $header, 'Reply-To:' );
+		}
+	);
+
 	$headers = array_merge(
 		[ 'Content-Type: text/html; charset=UTF-8' ],
-		$extra_headers
+		$extra_headers,
+		$has_reply_to ? [] : [ 'Reply-To: ' . sanitize_email( (string) get_option( 'admin_email' ) ) ]
 	);
 
 	$sent = wp_mail( $to, $subject, $html, $headers );
@@ -123,7 +131,7 @@ function ringo_send_payment_pending_customer_email( $post_id ) {
 		$to,
 		$subject,
 		$html,
-		[ 'Reply-To: ammar@ringomedia.com' ],
+		[],
 		$post_id
 	);
 
@@ -439,7 +447,7 @@ function ringo_send_payment_failed_customer_email( $post_id, $condition = '', $e
 		$to,
 		$subject,
 		$html,
-		[ 'Reply-To: ammar@ringomedia.com' ],
+		[],
 		$post_id
 	);
 

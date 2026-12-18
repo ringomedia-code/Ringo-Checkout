@@ -104,6 +104,7 @@ function ringo_send_publish_email( $post_id, $package_name, $package_price ) {
 	$headers = [
 		'Content-Type: text/html; charset=UTF-8',
 		'From: Bassboat4sale <ammar@ringomedia.com>',
+		'Reply-To: ' . sanitize_email( (string) get_option( 'admin_email' ) ),
 	];
 
 	$sent = wp_mail( $to, $subject, $html, $headers );

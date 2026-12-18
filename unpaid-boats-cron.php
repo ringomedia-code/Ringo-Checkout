@@ -188,7 +188,7 @@ function ringo_send_unpaid_boat_customer_email( $post_id ) {
 		$to,
 		$subject,
 		$html,
-		[ 'Reply-To: ammar@ringomedia.com' ],
+		[],
 		$post_id
 	);
 

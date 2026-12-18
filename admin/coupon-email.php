@@ -138,6 +138,7 @@ function ringo_ajax_send_coupon_emails() {
 	$headers      = [
 		'Content-Type: text/html; charset=UTF-8',
 		'From: Bassboat4sale <ammar@ringomedia.com>',
+		'Reply-To: ' . sanitize_email( (string) get_option( 'admin_email' ) ),
 	];
 
 	foreach ( $send_to as $email ) {
